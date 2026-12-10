@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.wakeonlanhomephone"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.8.0"
+        versionCode = 21
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
