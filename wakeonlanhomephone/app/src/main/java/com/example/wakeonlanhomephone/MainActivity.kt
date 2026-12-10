@@ -18,17 +18,24 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -40,8 +47,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,9 +61,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.wakeonlanhomephone.ui.components.*
 import com.example.wakeonlanhomephone.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -243,6 +258,82 @@ fun MainScreen(
     val brokerUrl by AppGlobalState.brokerUrl.collectAsState()
     val mqttState by AppGlobalState.connectionState.collectAsState()
 
+    // Update state lives here so a check or a download survives tab switches.
+    val versionName = remember {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+        } catch (_: Exception) {
+            "1.0"
+        }
+    }
+    val updateManager = remember { UpdateManager(context) }
+    var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var isCheckingForUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<DownloadProgress?>(null) }
+    var installResult by remember { mutableStateOf<InstallResult?>(null) }
+    var pendingPermissionApk by remember { mutableStateOf<File?>(null) }
+    val availableUpdate = (updateCheckResult as? UpdateCheckResult.Available)?.info
+    val isDownloading = downloadProgress is DownloadProgress.Downloading ||
+        downloadProgress is DownloadProgress.Verifying
+
+    // Silent check on launch; errors stay quiet until the user asks for a check.
+    LaunchedEffect(Unit) {
+        val result = updateManager.checkForUpdate(versionName)
+        if (result is UpdateCheckResult.Available) {
+            updateCheckResult = result
+        }
+    }
+
+    val startUpdateCheck: () -> Unit = {
+        if (!isCheckingForUpdate) {
+            coroutineScope.launch {
+                isCheckingForUpdate = true
+                updateCheckResult = updateManager.checkForUpdate(versionName)
+                isCheckingForUpdate = false
+            }
+        }
+    }
+
+    val startDownloadAndInstall: () -> Unit = {
+        val info = (updateCheckResult as? UpdateCheckResult.Available)?.info
+        if (info != null && !isDownloading) {
+            coroutineScope.launch {
+                installResult = null
+                downloadProgress = DownloadProgress.Downloading(0L, info.apkSizeBytes)
+                val result = updateManager.downloadAndVerify(info) { progress ->
+                    downloadProgress = progress
+                }
+                downloadProgress = result
+                if (result is DownloadProgress.Ready) {
+                    // Let the card paint the "Opening installer…" state before the
+                    // package installer activity takes over the screen.
+                    delay(180)
+                    val installed = updateManager.installApk(result.apkFile)
+                    installResult = installed
+                    if (installed == InstallResult.PermissionRequired) {
+                        pendingPermissionApk = result.apkFile
+                    }
+                }
+            }
+        }
+    }
+
+    // Auto-retry the pending install once the user returns from the permission page.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val apk = pendingPermissionApk
+                if (apk != null && updateManager.canInstallPackages()) {
+                    pendingPermissionApk = null
+                    installResult = updateManager.installApk(apk)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     WakeOnLanTheme {
         FrostBackground(modifier = Modifier.fillMaxSize()) {
             if (showAddDevice) {
@@ -343,7 +434,9 @@ fun MainScreen(
                                             ).show()
                                         }
                                     }
-                                }
+                                },
+                                availableUpdate = availableUpdate,
+                                onUpdateClick = { currentTab = Tab.Settings }
                             )
                         }
                         Tab.Connections -> {
@@ -385,6 +478,13 @@ fun MainScreen(
                             NewSettingsScreen(
                                 configManager = configManager,
                                 mqttState = mqttState,
+                                versionName = versionName,
+                                checkResult = updateCheckResult,
+                                isChecking = isCheckingForUpdate,
+                                downloadProgress = downloadProgress,
+                                installResult = installResult,
+                                onCheckForUpdate = startUpdateCheck,
+                                onDownloadAndInstall = startDownloadAndInstall,
                                 onSave = { onRestartMqttService() }
                             )
                         }
@@ -428,6 +528,53 @@ fun MainScreen(
                 }
             }
             }
+
+            if (installResult == InstallResult.PermissionRequired) {
+                AlertDialog(
+                    onDismissRequest = {
+                        pendingPermissionApk = null
+                        installResult = null
+                        downloadProgress = null
+                    },
+                    title = { Text(stringResource(R.string.update_permission_title)) },
+                    text = { Text(stringResource(R.string.update_permission_message)) },
+                    confirmButton = {
+                        val canInstall = updateManager.canInstallPackages()
+                        TextButton(
+                            onClick = {
+                                val apk = pendingPermissionApk
+                                if (apk != null) {
+                                    val result = updateManager.installApk(apk)
+                                    installResult = result
+                                    if (result != InstallResult.PermissionRequired) {
+                                        pendingPermissionApk = null
+                                    }
+                                } else {
+                                    installResult = null
+                                }
+                            }
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (canInstall) R.string.update_permission_retry
+                                    else R.string.update_permission_allow
+                                )
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                pendingPermissionApk = null
+                                installResult = null
+                                downloadProgress = null
+                            }
+                        ) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -447,22 +594,18 @@ enum class Tab {
 fun NewSettingsScreen(
     configManager: MqttConfigManager,
     mqttState: MqttConnectionState,
+    versionName: String,
+    checkResult: UpdateCheckResult?,
+    isChecking: Boolean,
+    downloadProgress: DownloadProgress?,
+    installResult: InstallResult?,
+    onCheckForUpdate: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
     onSave: () -> Unit
 ) {
     val context = LocalContext.current
-    val updateManager = remember { UpdateManager(context) }
-    
-    val versionName = remember {
-        try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
-        } catch (e: Exception) {
-            "1.0"
-        }
-    }
-    
-    var isChecking by remember { mutableStateOf(false) }
-    var updateAvailable by remember { mutableStateOf<String?>(null) }
-    var updateMessage by remember { mutableStateOf<String?>(null) }
+    val isDownloading = downloadProgress is DownloadProgress.Downloading ||
+        downloadProgress is DownloadProgress.Verifying
 
     val themePreference = remember { ThemePreference(context) }
     val currentTheme = themePreference.mode
@@ -844,100 +987,206 @@ fun NewSettingsScreen(
                 Column {
                     SectionHeader(stringResource(R.string.about_title))
                     GlassPanel(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.about_app_title),
-                                style = FrostBody,
-                                color = FrostTextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = FrostAccentDim
-                            ) {
-                                Text(
-                                    text = "v$versionName",
-                                    color = FrostTextPrimary,
-                                    style = FrostMicro,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
+                        val availableInfo = (checkResult as? UpdateCheckResult.Available)?.info
+                        val latestVersionLabel = when {
+                            availableInfo != null -> availableInfo.tagName
+                            checkResult is UpdateCheckResult.UpToDate -> "v$versionName"
+                            else -> "—"
+                        }
+                        val isOpeningInstaller = downloadProgress is DownloadProgress.Ready &&
+                            (installResult == null || installResult == InstallResult.PermissionRequired)
+                        val isInstallBusy = isDownloading || isOpeningInstaller
+                        val statusText = when {
+                            isChecking -> stringResource(R.string.update_checking)
+                            availableInfo != null ->
+                                stringResource(R.string.update_available, availableInfo.tagName)
+                            checkResult is UpdateCheckResult.UpToDate ->
+                                stringResource(R.string.update_latest)
+                            checkResult is UpdateCheckResult.Error ->
+                                stringResource(R.string.update_check_failed, checkResult.message)
+                            else -> stringResource(R.string.update_status_idle)
+                        }
+                        val statusColor = when {
+                            availableInfo != null -> FrostTextPrimary
+                            checkResult is UpdateCheckResult.Error -> FrostDanger
+                            else -> FrostTextSecondary
                         }
 
-                        updateMessage?.let { message ->
-                            Spacer(Modifier.height(10.dp))
+                        // 1. Current version.
+                        UpdateVersionRow(
+                            label = stringResource(R.string.update_current_version),
+                            value = "v$versionName"
+                        )
+                        Spacer(Modifier.height(8.dp))
+
+                        // 2. Latest version.
+                        UpdateVersionRow(
+                            label = stringResource(R.string.update_latest_version),
+                            value = latestVersionLabel
+                        )
+
+                        // 3. Release notes.
+                        if (availableInfo != null && availableInfo.releaseNotes.isNotBlank()) {
+                            Spacer(Modifier.height(14.dp))
                             Text(
-                                text = message,
-                                color = if (updateAvailable != null) FrostTextPrimary else FrostTextSecondary,
+                                text = stringResource(R.string.update_release_notes_title),
+                                color = FrostTextSecondary,
                                 style = FrostCaption
                             )
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = FrostSurfaceElevated,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(max = 180.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = availableInfo.releaseNotes,
+                                        color = FrostTextSecondary,
+                                        style = FrostCaption
+                                    )
+                                }
+                            }
                         }
 
-                        Spacer(Modifier.height(16.dp))
-
-                        if (updateAvailable != null) {
-                            Button(
-                                onClick = {
-                                    updateAvailable?.let { url ->
-                                        updateManager.downloadAndInstall(url)
-                                        Toast.makeText(context, context.getString(R.string.toast_downloading), Toast.LENGTH_SHORT).show()
-                                        updateAvailable = null
-                                        updateMessage = context.getString(R.string.update_downloading_message)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FrostAccent,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
+                        // 4. Status area: every updater state stays in this card.
+                        Spacer(Modifier.height(14.dp))
+                        when {
+                            installResult == InstallResult.Launched -> {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = FrostSuccess,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.update_installer_opened),
+                                        color = FrostSuccess,
+                                        style = FrostCaption
+                                    )
+                                }
+                            }
+                            installResult is InstallResult.Error -> {
                                 Text(
-                                    stringResource(R.string.update_install_button),
-                                    color = Color.White,
-                                    style = FrostCaption,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = installResult.message,
+                                    color = FrostDanger,
+                                    style = FrostCaption
                                 )
                             }
+                            downloadProgress is DownloadProgress.Error -> {
+                                Text(
+                                    text = downloadProgress.message,
+                                    color = FrostDanger,
+                                    style = FrostCaption
+                                )
+                            }
+                            downloadProgress is DownloadProgress.Downloading -> {
+                                val total = downloadProgress.totalBytes
+                                val fraction = if (total > 0) {
+                                    (downloadProgress.bytesRead.toFloat() / total.toFloat())
+                                        .coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                val percent = (fraction * 100f).toInt().coerceIn(0, 100)
+                                Column {
+                                    LinearProgressIndicator(
+                                        progress = { fraction },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = FrostAccent,
+                                        trackColor = FrostBorderSubtle
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.update_downloading_percent,
+                                            percent
+                                        ),
+                                        color = FrostTextSecondary,
+                                        style = FrostCaption
+                                    )
+                                }
+                            }
+                            downloadProgress is DownloadProgress.Verifying -> {
+                                Column {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = FrostAccent,
+                                        trackColor = FrostBorderSubtle
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.update_verifying),
+                                        color = FrostTextSecondary,
+                                        style = FrostCaption
+                                    )
+                                }
+                            }
+                            isOpeningInstaller -> {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        color = FrostAccent,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.update_opening_installer),
+                                        color = FrostTextSecondary,
+                                        style = FrostCaption
+                                    )
+                                }
+                            }
+                            else -> {
+                                Text(
+                                    text = statusText,
+                                    color = statusColor,
+                                    style = FrostCaption
+                                )
+                            }
+                        }
+
+                        // 5. Primary action: fixed 44 dp height; while busy it morphs
+                        // in place into a centered spinner instead of resizing.
+                        Spacer(Modifier.height(16.dp))
+                        if (availableInfo != null) {
+                            UpdateDownloadButton(
+                                busy = isInstallBusy,
+                                onClick = onDownloadAndInstall
+                            )
                         } else {
                             OutlinedButton(
-                                onClick = {
-                                    isChecking = true
-                                    updateMessage = context.getString(R.string.update_checking)
-                                    updateManager.checkForUpdate(versionName) { hasUpdate, downloadUrl, tag ->
-                                        isChecking = false
-                                        if (hasUpdate && downloadUrl != null) {
-                                            updateAvailable = downloadUrl
-                                            updateMessage = context.getString(R.string.update_available, tag ?: "")
-                                        } else {
-                                            updateMessage = context.getString(R.string.update_latest)
-                                        }
-                                    }
-                                },
+                                onClick = onCheckForUpdate,
                                 modifier = Modifier.fillMaxWidth().height(44.dp),
                                 shape = CircleShape,
                                 border = androidx.compose.foundation.BorderStroke(1.dp, FrostBorderStandard),
                                 enabled = !isChecking,
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = FrostTextPrimary
+                                    contentColor = FrostTextPrimary,
+                                    disabledContentColor = FrostTextPrimary
                                 )
                             ) {
                                 if (isChecking) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = FrostAccent,
-                                        strokeWidth = 2.dp
-                                    )
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = FrostAccent,
+                                            strokeWidth = 2.dp
+                                        )
+                                    }
                                 } else {
                                     Text(
-                                        stringResource(R.string.update_check_button),
+                                        stringResource(R.string.update_check_now),
                                         color = FrostTextPrimary,
                                         style = FrostCaption,
                                         fontWeight = FontWeight.SemiBold
@@ -945,33 +1194,32 @@ fun NewSettingsScreen(
                                 }
                             }
                         }
+                    }
 
-                        Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(4.dp))
 
-                        TextButton(
-                            onClick = {
-                                try {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("https://github.com/pinchiu/wake-on-lan-for-android/releases")
-                                    )
-                                    context.startActivity(intent)
-                                } catch (_: ActivityNotFoundException) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.about_view_releases_failed),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                    TextButton(
+                        onClick = {
+                            try {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://github.com/pinchiu/wake-on-lan-for-android/releases")
+                                )
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.about_view_releases_failed),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
-                        ) {
-
-                            Text(
-                                stringResource(R.string.about_view_releases),
-                                color = FrostAccent,
-                                style = FrostCaption
-                            )
                         }
+                    ) {
+                        Text(
+                            stringResource(R.string.about_view_releases),
+                            color = FrostAccent,
+                            style = FrostCaption
+                        )
                     }
                 }
             }
@@ -1061,6 +1309,111 @@ private fun SectionHeader(text: String) {
         color = FrostTextSecondary,
         modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
     )
+}
+
+@Composable
+private fun UpdateVersionRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = FrostTextSecondary,
+            style = FrostCaption,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            color = FrostTextPrimary,
+            style = FrostCallout,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Download & install CTA. Keeps a fixed 44 dp height, springs to 0.965 while
+ * pressed, emits a light haptic on press, and morphs into a centered spinner
+ * in place while the updater is busy.
+ */
+@Composable
+private fun UpdateDownloadButton(
+    busy: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "updateDownloadScale"
+    )
+
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    Button(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .scale(scale),
+        shape = CircleShape,
+        enabled = !busy,
+        interactionSource = interactionSource,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = FrostAccent,
+            contentColor = Color.White,
+            disabledContainerColor = FrostAccent,
+            disabledContentColor = Color.White
+        )
+    ) {
+        Crossfade(
+            targetState = busy,
+            animationSpec = tween(160),
+            label = "updateButtonMorph"
+        ) { isBusy ->
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.update_download_and_install),
+                            color = Color.White,
+                            style = FrostCaption,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

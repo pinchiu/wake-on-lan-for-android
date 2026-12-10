@@ -36,11 +36,28 @@
     <string name="about_app_subtitle">Wake On WAN Remote</string>
     <string name="about_version">Current version: v%1$s</string>
     <string name="downloading_update_toast">Downloading update...</string>
-    <string name="download_and_install">Download and install</string>
+    <string name="download_and_install">Download &amp; install</string>
     <string name="checking_update">Checking for updates...</string>
     <string name="update_found">New version found: %1$s</string>
     <string name="already_latest">You\'re on the latest version</string>
     <string name="check_latest_version">Check for updates</string>
+    <string name="update_check_now">Check now</string>
+    <string name="update_available_banner">Update available</string>
+    <string name="update_available_banner_hint">v%1$s · Tap to view details</string>
+    <string name="update_verifying">Verifying file integrity…</string>
+    <string name="update_progress">%1$d%% · %2$.1f MB / %3$.1f MB</string>
+    <string name="update_downloading_percent">Downloading update… %1$d%%</string>
+    <string name="update_opening_installer">Opening installer…</string>
+    <string name="update_installer_opened_message">Installer opened. Follow the system prompt to finish.</string>
+    <string name="update_installer_opened">Installer opened</string>
+    <string name="update_permission_needed">Allow installing apps from unknown sources</string>
+    <string name="update_allow_install_title">Allow install</string>
+    <string name="update_allow_install_message">Allow this app to install apps from unknown sources. Return here and the install continues automatically.</string>
+    <string name="update_allow_install_confirm">Allow install</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_section_title">Software update</string>
+    <string name="update_available_version">Version v%1$s is available</string>
+    <string name="update_release_notes_title">Release notes</string>
     <string name="view_on_github">View releases on GitHub</string>
     <string name="about_view_releases_failed">Unable to open browser</string>
     <string name="close">Close</string>
@@ -127,6 +144,12 @@
     <string name="update_download_description">Downloading the latest remote app version...</string>
     <string name="update_download_failed">Download failed</string>
     <string name="update_installer_not_found">Installer file not found</string>
+    <string name="update_check_failed">Unable to check for updates. Please try again.</string>
+    <string name="update_release_assets_missing">This release has no update file</string>
+    <string name="update_checksum_missing">This release is missing its SHA-256 checksum; download stopped.</string>
+    <string name="update_verify_failed">Checksum mismatch. The download was deleted.</string>
+    <string name="update_untrusted_url">Download source failed the security check</string>
+    <string name="update_install_settings_failed">Unable to open install settings</string>
 
     <!-- Default device names -->
     <string name="default_device_primary">Primary PC</string>

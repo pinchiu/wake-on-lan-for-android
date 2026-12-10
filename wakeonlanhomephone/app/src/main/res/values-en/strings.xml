@@ -85,6 +85,41 @@
     <string name="about_view_releases">View releases on GitHub</string>
     <string name="about_view_releases_failed">Could not open the browser</string>
 
+    <!-- Update check and install flow -->
+    <string name="update_banner_title">Update available</string>
+    <string name="update_banner_subtitle">Tap to open Settings and download</string>
+    <string name="update_check_now">Check now</string>
+    <string name="update_status_idle">No update check yet</string>
+    <string name="update_check_failed">Check failed: %1$s</string>
+    <string name="update_release_notes_title">Release notes</string>
+    <string name="update_download_and_install">Download &amp; install</string>
+    <string name="update_current_version">Current version</string>
+    <string name="update_latest_version">Latest version</string>
+    <string name="update_downloading_percent">Downloading update… %1$d%%</string>
+    <string name="update_opening_installer">Opening installer…</string>
+    <string name="update_download_progress">%1$s / %2$s · %3$d%%</string>
+    <string name="update_verifying">Verifying file integrity…</string>
+    <string name="update_download_ready">Download complete, ready to install</string>
+    <string name="update_installer_opened">Installer opened. Follow the system prompt to finish.</string>
+    <string name="update_permission_title">Install permission required</string>
+    <string name="update_permission_message">Allow this app to install unknown apps. Installation retries automatically when you return.</string>
+    <string name="update_permission_allow">Allow install</string>
+    <string name="update_permission_retry">Retry</string>
+    <string name="update_error_http">Server returned HTTP %1$d</string>
+    <string name="update_error_invalid_response">Could not parse the update information</string>
+    <string name="update_error_no_asset">No matching APK in the latest release</string>
+    <string name="update_error_network">Network error: %1$s</string>
+    <string name="update_error_untrusted_url">Untrusted download source</string>
+    <string name="update_error_missing_checksum">Missing SHA-256 checksum file</string>
+    <string name="update_error_checksum_download">Could not download the SHA-256 checksum (HTTP %1$d)</string>
+    <string name="update_error_checksum_invalid">Invalid SHA-256 checksum file</string>
+    <string name="update_error_checksum_mismatch">SHA-256 mismatch; the partial download was deleted</string>
+    <string name="update_error_download">Download failed: %1$s</string>
+    <string name="update_error_storage">Could not write to the download directory</string>
+    <string name="update_error_file">Downloaded installer file not found</string>
+    <string name="update_error_installer">Could not open the installer</string>
+    <string name="update_error_permission_settings">Could not open the install permission settings</string>
+
     <!-- Server screen -->
     <string name="server_title">Home Wake Assistant</string>
     <string name="server_subtitle">LAN WoL broadcast · TCP 9876 control hub</string>

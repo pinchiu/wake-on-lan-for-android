@@ -13,10 +13,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -49,15 +54,18 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -65,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,8 +89,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -95,6 +106,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.wakeonwanremotephone.ui.components.AnimatedStatusDot
@@ -119,6 +133,8 @@ import com.example.wakeonwanremotephone.ui.theme.FrostLargeTitle
 import com.example.wakeonwanremotephone.ui.theme.FrostMicro
 import com.example.wakeonwanremotephone.ui.theme.FrostShadow
 import com.example.wakeonwanremotephone.ui.theme.FrostSuccess
+import com.example.wakeonwanremotephone.ui.theme.FrostSuccessBorder
+import com.example.wakeonwanremotephone.ui.theme.FrostSuccessDim
 import com.example.wakeonwanremotephone.ui.theme.FrostSurfaceElevated
 import com.example.wakeonwanremotephone.ui.theme.FrostSurfaceGlass
 import com.example.wakeonwanremotephone.ui.theme.FrostSurfaceInset
@@ -126,10 +142,12 @@ import com.example.wakeonwanremotephone.ui.theme.FrostSurfaceSolid
 import com.example.wakeonwanremotephone.ui.theme.FrostTextPrimary
 import com.example.wakeonwanremotephone.ui.theme.FrostTextSecondary
 import com.example.wakeonwanremotephone.ui.theme.FrostTextTertiary
+import com.example.wakeonwanremotephone.ui.theme.FrostTrack
 import com.example.wakeonwanremotephone.ui.theme.ThemePreference
 import com.example.wakeonwanremotephone.ui.theme.WakeOnWanRemotePhoneTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -189,6 +207,7 @@ fun RemoteWakeMainScreen() {
     var isStatusError by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateReleaseInfo?>(null) }
     var showSecurityDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
@@ -253,6 +272,19 @@ fun RemoteWakeMainScreen() {
             "1.0"
         }
     }
+    val updateManager = remember { UpdateManager(context) }
+
+    // Silent update check on launch: failures stay invisible, a newer release
+    // surfaces as the green banner above the mode selector.
+    LaunchedEffect(Unit) {
+        if (availableUpdate == null) {
+            val result = updateManager.checkForUpdate(versionName)
+            if (result is UpdateCheckResult.Available) {
+                availableUpdate = result.info
+            }
+        }
+    }
+
     val targetName = currentSelectedDevice?.name ?: stringResource(R.string.default_target_name)
 
     FrostBackground {
@@ -306,6 +338,14 @@ fun RemoteWakeMainScreen() {
                         onClick = { showAboutDialog = true }
                     )
                 }
+            }
+
+            availableUpdate?.let { update ->
+                Spacer(modifier = Modifier.height(14.dp))
+                UpdateAvailableBanner(
+                    tagName = update.tagName,
+                    onClick = { showAboutDialog = true }
+                )
             }
 
             Spacer(modifier = Modifier.height(18.dp))
@@ -607,6 +647,8 @@ fun RemoteWakeMainScreen() {
         if (showAboutDialog) {
             AboutGlassDialog(
                 versionName = versionName,
+                availableUpdate = availableUpdate,
+                onAvailableUpdateChanged = { availableUpdate = it },
                 onDismiss = { showAboutDialog = false }
             )
         }
@@ -672,6 +714,86 @@ fun RemoteWakeMainScreen() {
                     showEditDeviceDialog = false
                     deviceToEdit = null
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    tagName: String,
+    onClick: () -> Unit
+) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "updateBannerPressScale"
+    )
+
+    // Light tick on touch-down; the click itself still fires on release.
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .scale(pressScale)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            ),
+        shape = RoundedCornerShape(18.dp),
+        color = FrostSuccessDim,
+        border = BorderStroke(1.dp, FrostSuccessBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(FrostSuccess.copy(alpha = 0.16f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = FrostSuccess,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.update_available_banner),
+                    color = FrostTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = stringResource(
+                        R.string.update_available_banner_hint,
+                        tagName.removePrefix("v").removePrefix("V")
+                    ),
+                    color = FrostTextSecondary,
+                    style = FrostMicro.copy(fontSize = 11.sp),
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = "›",
+                color = FrostSuccess,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold
             )
         }
     }
@@ -936,18 +1058,82 @@ private fun FrostSheet(
 @Composable
 private fun AboutGlassDialog(
     versionName: String,
+    availableUpdate: UpdateReleaseInfo?,
+    onAvailableUpdateChanged: (UpdateReleaseInfo?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val currentLanguageTag = remember { AppLocale.currentTag(context) }
     val updateManager = remember { UpdateManager(context) }
+    val coroutineScope = rememberCoroutineScope()
     var isChecking by remember { mutableStateOf(false) }
-    var updateAvailable by remember { mutableStateOf<String?>(null) }
-    var updateMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<DownloadProgress?>(null) }
+    var isDownloadBusy by remember { mutableStateOf(false) }
+    var isOpeningInstaller by remember { mutableStateOf(false) }
+    var installerLaunched by remember { mutableStateOf(false) }
+    var pendingApkFile by remember { mutableStateOf<File?>(null) }
+    var showPermissionDialog by remember { mutableStateOf(false) }
+
+    fun handleInstallResult(result: InstallResult) {
+        when (result) {
+            InstallResult.Launched -> {
+                showPermissionDialog = false
+                statusIsError = false
+                statusMessage = null
+                isOpeningInstaller = false
+                installerLaunched = true
+            }
+            InstallResult.PermissionRequired -> {
+                showPermissionDialog = true
+                statusIsError = false
+                isOpeningInstaller = false
+                statusMessage = context.getString(R.string.update_permission_needed)
+            }
+            is InstallResult.Error -> {
+                showPermissionDialog = false
+                statusIsError = true
+                isOpeningInstaller = false
+                statusMessage = result.message
+            }
+        }
+    }
+
+    fun retryPendingInstall() {
+        val file = pendingApkFile ?: return
+        handleInstallResult(updateManager.installApk(file))
+    }
+
+    // Once the user returns from the "install unknown apps" Settings page the
+    // pending APK is retried automatically as soon as the permission is held.
+    val lifecycleOwner = remember(context) { findActivity(context) as? LifecycleOwner }
+    DisposableEffect(lifecycleOwner) {
+        val owner = lifecycleOwner
+        if (owner == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME &&
+                    showPermissionDialog &&
+                    updateManager.canInstallPackages()
+                ) {
+                    showPermissionDialog = false
+                    retryPendingInstall()
+                }
+            }
+            owner.lifecycle.addObserver(observer)
+            onDispose { owner.lifecycle.removeObserver(observer) }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            dismissOnBackPress = !isDownloadBusy && !isOpeningInstaller,
+            dismissOnClickOutside = !isDownloadBusy && !isOpeningInstaller,
+            usePlatformDefaultWidth = false
+        )
     ) {
         FrostSheet {
             Row(
@@ -981,15 +1167,6 @@ private fun AboutGlassDialog(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = stringResource(R.string.about_version, versionName),
-                color = FrostTextTertiary,
-                style = FrostMicro,
-                modifier = Modifier.padding(start = 56.dp)
-            )
 
             Spacer(modifier = Modifier.height(18.dp))
 
@@ -1055,59 +1232,269 @@ private fun AboutGlassDialog(
                 }
             }
 
-            updateMessage?.let { message ->
-                Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Hairline()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = stringResource(R.string.update_section_title),
+                color = FrostTextSecondary,
+                style = FrostCaption.copy(fontWeight = FontWeight.Medium),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // One fixed card for the whole update flow: current version, latest
+            // version, release notes, status area and action button never move.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(FrostSurfaceInset)
+                    .border(1.dp, FrostBorderSubtle, RoundedCornerShape(18.dp))
+                    .padding(16.dp)
+            ) {
                 Text(
-                    text = message,
-                    color = if (updateAvailable != null) FrostAccent else FrostTextSecondary,
-                    style = FrostCaption
+                    text = stringResource(R.string.about_version, versionName),
+                    color = FrostTextTertiary,
+                    style = FrostMicro,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
 
-            Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-            if (updateAvailable != null) {
-                PrimaryCapsuleButton(
-                    label = stringResource(R.string.download_and_install),
-                    onClick = {
-                        updateManager.downloadAndInstall(updateAvailable!!)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.downloading_update_toast),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                Text(
+                    text = when {
+                        availableUpdate != null -> stringResource(
+                            R.string.update_available_version,
+                            availableUpdate.tagName.removePrefix("v").removePrefix("V")
+                        )
+                        isChecking -> stringResource(R.string.checking_update)
+                        else -> stringResource(R.string.already_latest)
+                    },
+                    color = if (availableUpdate != null) FrostAccent else FrostTextSecondary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            } else {
-                SecondaryCapsuleButton(
-                    enabled = !isChecking,
-                    onClick = {
-                        isChecking = true
-                        updateMessage = context.getString(R.string.checking_update)
-                        updateManager.checkForUpdate(versionName) { hasUpdate, downloadUrl, tag ->
-                            isChecking = false
-                            if (hasUpdate && downloadUrl != null) {
-                                updateAvailable = downloadUrl
-                                updateMessage = context.getString(R.string.update_found, tag ?: "")
-                            } else {
-                                updateMessage = context.getString(R.string.already_latest)
-                            }
+
+                availableUpdate?.let { info ->
+                    if (info.releaseNotes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = stringResource(R.string.update_release_notes_title),
+                            color = FrostTextTertiary,
+                            style = FrostMicro,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(FrostSurfaceSolid)
+                                .border(1.dp, FrostBorderSubtle, RoundedCornerShape(14.dp))
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = info.releaseNotes,
+                                color = FrostTextSecondary,
+                                style = FrostMicro.copy(fontSize = 12.sp)
+                            )
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Fixed-height status slot: download progress, installer
+                // launch and the success confirmation all swap in place here.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    if (isChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = FrostAccent,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.check_latest_version),
-                            color = FrostTextPrimary,
-                            style = FrostCallout
+                    val progress = downloadProgress
+                    when {
+                        installerLaunched -> Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = FrostSuccess,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.update_installer_opened_message),
+                                color = FrostSuccess,
+                                style = FrostCaption.copy(fontWeight = FontWeight.Medium)
+                            )
+                        }
+                        isOpeningInstaller -> Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                color = FrostAccent,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.update_opening_installer),
+                                color = FrostTextSecondary,
+                                style = FrostCaption
+                            )
+                        }
+                        progress is DownloadProgress.Downloading -> {
+                            val fraction = if (progress.totalBytes > 0) {
+                                (progress.bytesRead.toFloat() / progress.totalBytes.toFloat())
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                LinearProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = FrostAccent,
+                                    trackColor = FrostTrack
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        R.string.update_downloading_percent,
+                                        (fraction * 100).toInt()
+                                    ),
+                                    color = FrostTextSecondary,
+                                    style = FrostCaption
+                                )
+                            }
+                        }
+                        progress == DownloadProgress.Verifying -> {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                LinearProgressIndicator(
+                                    progress = { 1f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = FrostAccent,
+                                    trackColor = FrostTrack
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(R.string.update_verifying),
+                                    color = FrostTextSecondary,
+                                    style = FrostCaption
+                                )
+                            }
+                        }
+                        statusMessage != null -> Text(
+                            text = statusMessage.orEmpty(),
+                            color = if (statusIsError) FrostDanger else FrostTextSecondary,
+                            style = FrostCaption
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (availableUpdate != null) {
+                    UpdateInstallButton(
+                        label = stringResource(R.string.download_and_install),
+                        busy = isDownloadBusy || isOpeningInstaller,
+                        enabled = !isDownloadBusy && !isOpeningInstaller && !isChecking,
+                        onClick = {
+                            val info = availableUpdate ?: return@UpdateInstallButton
+                            if (isDownloadBusy || isOpeningInstaller) return@UpdateInstallButton
+                            isDownloadBusy = true
+                            isOpeningInstaller = false
+                            installerLaunched = false
+                            statusIsError = false
+                            statusMessage = null
+                            downloadProgress = DownloadProgress.Downloading(0L, 0L)
+                            coroutineScope.launch {
+                                val result = updateManager.downloadAndVerify(info) { update ->
+                                    downloadProgress = update
+                                }
+                                when (result) {
+                                    is DownloadProgress.Ready -> {
+                                        pendingApkFile = result.apkFile
+                                        downloadProgress = null
+                                        isOpeningInstaller = true
+                                        // Let the card render the "opening" state
+                                        // before the package installer takes over.
+                                        delay(180)
+                                        val installResult = updateManager.installApk(result.apkFile)
+                                        isDownloadBusy = false
+                                        isOpeningInstaller = false
+                                        handleInstallResult(installResult)
+                                    }
+                                    is DownloadProgress.Error -> {
+                                        isDownloadBusy = false
+                                        downloadProgress = null
+                                        statusIsError = true
+                                        statusMessage = result.message
+                                    }
+                                    else -> {
+                                        isDownloadBusy = false
+                                        downloadProgress = null
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SecondaryCapsuleButton(
+                enabled = !isChecking && !isDownloadBusy && !isOpeningInstaller,
+                onClick = {
+                    if (isChecking || isDownloadBusy || isOpeningInstaller) {
+                        return@SecondaryCapsuleButton
+                    }
+                    isChecking = true
+                    statusIsError = false
+                    statusMessage = null
+                    installerLaunched = false
+                    coroutineScope.launch {
+                        when (val result = updateManager.checkForUpdate(versionName)) {
+                            is UpdateCheckResult.Available -> {
+                                onAvailableUpdateChanged(result.info)
+                                statusIsError = false
+                            }
+                            UpdateCheckResult.UpToDate -> {
+                                onAvailableUpdateChanged(null)
+                                statusIsError = false
+                            }
+                            is UpdateCheckResult.Error -> {
+                                statusIsError = true
+                                statusMessage = result.message
+                            }
+                        }
+                        isChecking = false
+                    }
+                }
+            ) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = FrostAccent,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.update_check_now),
+                        color = FrostTextPrimary,
+                        style = FrostCallout
+                    )
                 }
             }
 
@@ -1136,6 +1523,7 @@ private fun AboutGlassDialog(
 
             TextButton(
                 onClick = onDismiss,
+                enabled = !isDownloadBusy && !isOpeningInstaller,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -1145,6 +1533,43 @@ private fun AboutGlassDialog(
                 )
             }
         }
+    }
+
+    if (showPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showPermissionDialog = false },
+            containerColor = FrostSurfaceSolid,
+            titleContentColor = FrostTextPrimary,
+            textContentColor = FrostTextSecondary,
+            title = {
+                Text(
+                    text = stringResource(R.string.update_allow_install_title),
+                    style = FrostHeadline
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.update_allow_install_message),
+                    style = FrostCaption
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { retryPendingInstall() }) {
+                    Text(
+                        text = stringResource(R.string.update_allow_install_confirm),
+                        color = FrostAccent
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { retryPendingInstall() }) {
+                    Text(
+                        text = stringResource(R.string.update_retry),
+                        color = FrostTextSecondary
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -1257,6 +1682,7 @@ private fun Hairline() {
 @Composable
 private fun PrimaryCapsuleButton(
     label: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Button(
@@ -1264,16 +1690,88 @@ private fun PrimaryCapsuleButton(
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp),
+        enabled = enabled,
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = FrostAccent,
-            contentColor = Color.White
+            contentColor = Color.White,
+            disabledContainerColor = FrostAccentDim,
+            disabledContentColor = FrostTextTertiary
         )
     ) {
         Text(
             text = label,
             style = FrostCallout.copy(fontWeight = FontWeight.SemiBold)
         )
+    }
+}
+
+@Composable
+private fun UpdateInstallButton(
+    label: String,
+    busy: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !busy) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "updateInstallButtonPressScale"
+    )
+
+    LaunchedEffect(isPressed) {
+        if (isPressed && !busy) {
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    // Fixed 46 dp slot: the label and the in-place spinner share the exact
+    // same height, so downloading never nudges the surrounding card.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .scale(pressScale),
+        contentAlignment = Alignment.Center
+    ) {
+        if (busy) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(FrostAccentDim)
+                    .border(1.dp, FrostAccentBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = FrostAccent,
+                    strokeWidth = 2.dp
+                )
+            }
+        } else {
+            Button(
+                onClick = onClick,
+                modifier = Modifier.fillMaxSize(),
+                enabled = enabled,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FrostAccent,
+                    contentColor = Color.White,
+                    disabledContainerColor = FrostAccentDim,
+                    disabledContentColor = FrostTextTertiary
+                ),
+                interactionSource = interactionSource
+            ) {
+                Text(
+                    text = label,
+                    style = FrostCallout.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
     }
 }
 

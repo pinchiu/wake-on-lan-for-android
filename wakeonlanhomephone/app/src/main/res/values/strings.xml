@@ -85,6 +85,41 @@
     <string name="about_view_releases">在 GitHub 查看發行版本</string>
     <string name="about_view_releases_failed">無法開啟瀏覽器</string>
 
+    <!-- 更新檢查與安裝 -->
+    <string name="update_banner_title">有可用的更新</string>
+    <string name="update_banner_subtitle">點擊前往設定頁面下載</string>
+    <string name="update_check_now">立即檢查</string>
+    <string name="update_status_idle">尚未檢查更新</string>
+    <string name="update_check_failed">檢查失敗：%1$s</string>
+    <string name="update_release_notes_title">版本說明</string>
+    <string name="update_download_and_install">下載並安裝</string>
+    <string name="update_current_version">目前版本</string>
+    <string name="update_latest_version">最新版本</string>
+    <string name="update_downloading_percent">正在下載更新… %1$d%%</string>
+    <string name="update_opening_installer">正在開啟安裝程式…</string>
+    <string name="update_download_progress">%1$s / %2$s · %3$d%%</string>
+    <string name="update_verifying">正在驗證檔案完整性…</string>
+    <string name="update_download_ready">下載完成，準備安裝</string>
+    <string name="update_installer_opened">安裝程式已開啟，請依系統提示完成安裝。</string>
+    <string name="update_permission_title">需要安裝權限</string>
+    <string name="update_permission_message">請允許此應用程式安裝未知來源的應用程式；返回應用程式後會自動重試。</string>
+    <string name="update_permission_allow">允許安裝</string>
+    <string name="update_permission_retry">重試</string>
+    <string name="update_error_http">伺服器回應錯誤 (HTTP %1$d)</string>
+    <string name="update_error_invalid_response">無法解析更新資訊</string>
+    <string name="update_error_no_asset">最新版本找不到對應的 APK 檔案</string>
+    <string name="update_error_network">網路錯誤：%1$s</string>
+    <string name="update_error_untrusted_url">下載來源不受信任</string>
+    <string name="update_error_missing_checksum">找不到 SHA-256 校驗檔</string>
+    <string name="update_error_checksum_download">無法下載 SHA-256 校驗檔 (HTTP %1$d)</string>
+    <string name="update_error_checksum_invalid">SHA-256 校驗檔格式錯誤</string>
+    <string name="update_error_checksum_mismatch">SHA-256 校驗不符，已刪除下載檔案</string>
+    <string name="update_error_download">下載失敗：%1$s</string>
+    <string name="update_error_storage">無法寫入下載目錄</string>
+    <string name="update_error_file">找不到已下載的安裝檔</string>
+    <string name="update_error_installer">無法開啟安裝程式</string>
+    <string name="update_error_permission_settings">無法開啟安裝權限設定</string>
+
     <!-- 伺服器頁 -->
     <string name="server_title">家用喚醒助手</string>
     <string name="server_subtitle">區域網路 WoL 廣播 · TCP 9876 控制樞紐</string>

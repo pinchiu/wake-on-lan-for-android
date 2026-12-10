@@ -1,8 +1,12 @@
 package com.example.wakeonlanhomephone
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
@@ -28,11 +33,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -58,7 +66,9 @@ fun ServerScreen(
     onSettings: () -> Unit,
     deviceProfileManager: DeviceProfileManager? = null,
     onWakeComputer: ((DeviceProfile) -> Unit)? = null,
-    onPowerCommand: ((DeviceProfile, String) -> Unit)? = null
+    onPowerCommand: ((DeviceProfile, String) -> Unit)? = null,
+    availableUpdate: UpdateReleaseInfo? = null,
+    onUpdateClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val noMacLabel = stringResource(R.string.server_no_mac)
@@ -105,6 +115,16 @@ fun ServerScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+
+            // Update banner
+            if (availableUpdate != null) {
+                item {
+                    UpdateAvailableBanner(
+                        release = availableUpdate,
+                        onClick = onUpdateClick
+                    )
                 }
             }
 
@@ -617,6 +637,80 @@ fun ServerScreen(
                     confirmPowerDevice = null
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    release: UpdateReleaseInfo,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "updateBannerScale"
+    )
+
+    // Light haptic the moment the finger goes down; the click itself fires on release.
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        shape = shape,
+        color = FrostSuccessDim,
+        border = androidx.compose.foundation.BorderStroke(1.dp, FrostSuccessBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(FrostSuccess.copy(alpha = 0.16f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = null,
+                    tint = FrostSuccess,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.update_banner_title),
+                    style = FrostCallout,
+                    color = FrostTextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${stringResource(R.string.update_banner_subtitle)} · ${release.tagName}",
+                    style = FrostCaption,
+                    color = FrostTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

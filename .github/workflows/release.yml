@@ -243,12 +243,17 @@ jobs:
           mkdir -p dist
           cp wakeonlanhomephone/app/build/outputs/apk/release/*.apk dist/wakeonlan-home-phone.apk
           cp wakeonwanremotephone/app/build/outputs/apk/release/*.apk dist/wakeonwan-remote-phone.apk
+          cd dist
+          sha256sum wakeonlan-home-phone.apk > wakeonlan-home-phone.apk.sha256
+          sha256sum wakeonwan-remote-phone.apk > wakeonwan-remote-phone.apk.sha256
 
       - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-assets
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
           retention-days: 7
 
   publish-release:
